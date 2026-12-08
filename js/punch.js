@@ -37,11 +37,15 @@ function getPunch() {
   }
 }
 
-function setPunch(state) {
+function setPunch(state, fromCloud = false) {
   if (state === null) {
     localStorage.removeItem('shift_tracker_punch_state');
   } else {
     localStorage.setItem('shift_tracker_punch_state', JSON.stringify(state));
+  }
+
+  if (!fromCloud && typeof window.saveActivePunchToCloud === 'function') {
+    window.saveActivePunchToCloud(state);
   }
 }
 
@@ -81,7 +85,139 @@ function startWorkDay() {
     pauseSec: 0
   };
 
+  toggleCustomStartPanel(false);
   setPunch(st);
+  refreshPunchUI();
+}
+
+function getDefaultStartTimeForToday() {
+  const todayStr = typeof getTodayIsoDate === 'function' ? getTodayIsoDate() : new Date().toISOString().split('T')[0];
+  let suggested = (window.config && window.config.defaultIn) ? window.config.defaultIn : '08:30';
+
+  if (window.agendrixSchedule && window.agendrixSchedule[todayStr] && window.agendrixSchedule[todayStr].in) {
+    suggested = window.agendrixSchedule[todayStr].in;
+  } else if (typeof loadAgendrixCache === 'function') {
+    const cache = loadAgendrixCache();
+    const match = (cache || []).find(s => s.date === todayStr);
+    if (match && match.start) suggested = match.start;
+  }
+
+  // Si l'heure prévue est encore dans le futur, préremplir avec l'heure actuelle
+  const [h, m] = suggested.split(':').map(Number);
+  const testDate = new Date();
+  testDate.setHours(h || 0, m || 0, 0, 0);
+  if (testDate.getTime() > Date.now()) {
+    return getNowTimeStr();
+  }
+  return suggested;
+}
+
+function toggleCustomStartPanel(forceState) {
+  const panel = document.getElementById('customStartPanel');
+  const input = document.getElementById('customStartTimeInput');
+  const label = document.getElementById('customStartLabel');
+  const applyBtn = document.getElementById('btnApplyCustomStart');
+  if (!panel) return;
+
+  const isHidden = panel.style.display === 'none' || panel.style.display === '';
+  const shouldOpen = typeof forceState === 'boolean' ? forceState : isHidden;
+
+  panel.style.display = shouldOpen ? 'block' : 'none';
+  if (!shouldOpen) return;
+
+  const st = getPunch();
+  const isRunning = Boolean(st && st.status !== 'stopped');
+
+  if (input) {
+    input.value = isRunning ? (st.timeIn || getNowTimeStr()) : getDefaultStartTimeForToday();
+  }
+  if (label) {
+    label.textContent = isRunning ? "Corriger l'heure de début du quart :" : "Heure réelle d'arrivée :";
+  }
+  if (applyBtn) {
+    applyBtn.textContent = isRunning ? 'Appliquer' : 'Démarrer';
+  }
+}
+
+function applyCustomStartTime() {
+  const input = document.getElementById('customStartTimeInput');
+  const timeVal = input ? input.value.trim() : '';
+  if (!timeVal || !timeVal.includes(':')) {
+    alert("Veuillez choisir une heure valide.");
+    return;
+  }
+
+  const [h, m] = timeVal.split(':').map(Number);
+  if (isNaN(h) || isNaN(m)) return;
+
+  const now = Date.now();
+  const st = getPunch();
+  const todayStr = typeof getTodayIsoDate === 'function' ? getTodayIsoDate() : new Date().toISOString().split('T')[0];
+
+  // Cas 1 : Journée non démarrée -> démarrage en décalage
+  if (!st || st.status === 'stopped') {
+    const startDateObj = new Date();
+    startDateObj.setHours(h, m, 0, 0);
+    const customStartMs = startDateObj.getTime();
+
+    if (customStartMs > now) {
+      alert("L'heure de début ne peut pas être dans le futur.");
+      return;
+    }
+
+    const newState = {
+      status: 'working',
+      date: todayStr,
+      timeIn: timeVal,
+      workStart: customStartMs,
+      workedSec: 0,
+      pauseStart: null,
+      pauseSec: 0
+    };
+
+    setPunch(newState);
+    toggleCustomStartPanel(false);
+    refreshPunchUI();
+    return;
+  }
+
+  // Cas 2 : Journée déjà active ou en pause -> recalcul précis du temps cumulé
+  const baseDateStr = st.date || todayStr;
+  const [y, mo, d] = baseDateStr.split('-').map(Number);
+  const startDateObj = new Date(y, mo - 1, d, h, m, 0, 0);
+  const customStartMs = startDateObj.getTime();
+
+  if (customStartMs > now) {
+    alert("L'heure de début ne peut pas être dans le futur.");
+    return;
+  }
+
+  const totalSpanSec = Math.floor((now - customStartMs) / 1000);
+  let currentPauseSec = st.pauseSec || 0;
+  if (st.status === 'paused' && st.pauseStart) {
+    currentPauseSec += Math.max(0, Math.floor((now - st.pauseStart) / 1000));
+  }
+
+  if (totalSpanSec < currentPauseSec) {
+    alert("L'heure choisie laisse moins de temps que la pause déjà enregistrée.");
+    return;
+  }
+
+  st.timeIn = timeVal;
+  if (st.status === 'working') {
+    if (currentPauseSec === 0) {
+      st.workedSec = 0;
+      st.workStart = customStartMs;
+    } else {
+      st.workedSec = Math.max(0, totalSpanSec - currentPauseSec);
+      st.workStart = now;
+    }
+  } else if (st.status === 'paused') {
+    st.workedSec = Math.max(0, totalSpanSec - currentPauseSec);
+  }
+
+  setPunch(st);
+  toggleCustomStartPanel(false);
   refreshPunchUI();
 }
 
@@ -91,12 +227,12 @@ function togglePause() {
 
   const now = Date.now();
   if (st.status === 'working') {
-    st.workedSec = (st.workedSec || 0) + Math.floor((now - st.workStart) / 1000);
+    st.workedSec = (st.workedSec || 0) + Math.max(0, Math.floor((now - st.workStart) / 1000));
     st.workStart = null;
     st.pauseStart = now;
     st.status = 'paused';
   } else if (st.status === 'paused') {
-    st.pauseSec = (st.pauseSec || 0) + Math.floor((now - st.pauseStart) / 1000);
+    st.pauseSec = (st.pauseSec || 0) + Math.max(0, Math.floor((now - st.pauseStart) / 1000));
     st.pauseStart = null;
     st.workStart = now;
     st.status = 'working';
@@ -116,9 +252,9 @@ function finishWorkDay() {
   let totalPause = st.pauseSec || 0;
 
   if (st.status === 'working') {
-    totalWork += Math.floor((now - st.workStart) / 1000);
+    totalWork += Math.max(0, Math.floor((now - st.workStart) / 1000));
   } else if (st.status === 'paused') {
-    totalPause += Math.floor((now - st.pauseStart) / 1000);
+    totalPause += Math.max(0, Math.floor((now - st.pauseStart) / 1000));
   }
 
   const outStr = getNowTimeStr();
@@ -147,6 +283,7 @@ function finishWorkDay() {
   }
 
   setPunch(null);
+  toggleCustomStartPanel(false);
   refreshPunchUI();
   if (typeof render === 'function') render();
 }
@@ -338,6 +475,13 @@ function refreshPunchUI() {
     if (btnFinish) btnFinish.disabled = false;
   }
 
+  const btnCustomStart = document.getElementById('btnToggleCustomStart');
+  if (btnCustomStart) {
+    btnCustomStart.textContent = (!st || st.status === 'stopped')
+      ? '🕒 Démarrer à une heure précise (oubli de punch)'
+      : `✏️ Modifier l'heure de début (${st.timeIn})`;
+  }
+
   updateTimerDisplay();
 }
 
@@ -379,3 +523,5 @@ window.toggleWorkPause = togglePause;
 window.finishWorkDay = finishWorkDay;
 window.getPunch = getPunch;
 window.setPunch = setPunch;
+window.toggleCustomStartPanel = toggleCustomStartPanel;
+window.applyCustomStartTime = applyCustomStartTime;

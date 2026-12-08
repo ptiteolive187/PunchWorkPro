@@ -799,6 +799,72 @@ body.light {
   --res-hours: #0284c7;
 }
 
+/* DÉMARRAGE / MODIFICATION MANUELLE DE L'HEURE DE DÉBUT */
+.custom-start-wrapper {
+  margin-top: 12px;
+}
+
+.btn-custom-start-toggle {
+  width: 100%;
+  background: transparent;
+  border: 1px dashed var(--border);
+  border-radius: 12px;
+  padding: 10px 12px;
+  color: var(--muted);
+  font-size: 0.80rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.btn-custom-start-toggle:hover,
+.btn-custom-start-toggle:active {
+  background: var(--action-btn-bg);
+  color: var(--text);
+  border-color: var(--blue);
+}
+
+.custom-start-panel {
+  margin-top: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+}
+
+.custom-start-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.custom-start-controls input[type="time"] {
+  flex: 1;
+}
+
+.btn-custom-start-apply {
+  background: var(--blue);
+  color: #ffffff;
+  border: none;
+  border-radius: 8px;
+  padding: 10px 14px;
+  font-size: 0.88rem;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn-custom-start-cancel {
+  background: var(--action-btn-bg);
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 0.88rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
 /* CORRECTIF PLEINE HAUTEUR SUR IPHONE QUAND LES ACCORDÉONS SONT FERMÉS */
 html {
   min-height: 100%;

@@ -14,7 +14,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="theme-color" content="#000000">
 
-  <link rel="stylesheet" href="style.css?v=2.0.7">
+  <link rel="stylesheet" href="style.css?v=2.0.9">
 
   <script>
     if ('serviceWorker' in navigator) {
@@ -102,6 +102,22 @@
             </div>
             <span class="icon">🛑</span>
           </button>
+        </div>
+        
+        <!-- DÉMARRAGE / MODIFICATION MANUELLE DE L'HEURE DE DÉBUT -->
+        <div class="custom-start-wrapper">
+          <button type="button" class="btn-custom-start-toggle" id="btnToggleCustomStart" onclick="toggleCustomStartPanel()">
+            🕒 Démarrer à une heure précise (oubli de punch)
+          </button>
+
+          <div id="customStartPanel" class="custom-start-panel" style="display: none;">
+            <label for="customStartTimeInput" id="customStartLabel">Heure réelle d'arrivée :</label>
+            <div class="custom-start-controls">
+              <input type="time" id="customStartTimeInput">
+              <button type="button" class="btn-custom-start-apply" id="btnApplyCustomStart" onclick="applyCustomStartTime()">Démarrer</button>
+              <button type="button" class="btn-custom-start-cancel" onclick="toggleCustomStartPanel(false)">✕</button>
+            </div>
+          </div>
         </div>
       </div>
 

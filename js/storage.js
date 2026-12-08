@@ -128,6 +128,8 @@ if (db) {
 }
 
 let currentUser = null;
+let userDocUnsubscribe = null;
+let shiftsUnsubscribe = null;
 
 function updateAuthUI(user) {
   const btnLogin = document.getElementById('btnGoogleLogin');
@@ -164,6 +166,9 @@ if (auth) {
     if (user) {
       await loadConfigFromCloud();
       await loadShiftsFromCloud();
+      startRealtimeSync(user);
+    } else {
+      stopRealtimeSync();
     }
   });
 
@@ -184,6 +189,7 @@ window.loginWithGoogle = loginWithGoogle;
 
 function logoutUser() {
   if (!auth) return;
+  stopRealtimeSync();
   auth.signOut().then(() => {
     currentUser = null;
     updateAuthUI(null);
@@ -302,6 +308,95 @@ async function loadConfigFromCloud() {
   }
 }
 window.loadConfigFromCloud = loadConfigFromCloud;
+
+async function saveActivePunchToCloud(punchState) {
+  const user = (auth && auth.currentUser) || currentUser;
+  if (!user || !db) return;
+
+  try {
+    await db.collection('users').doc(user.uid).set({
+      activePunch: punchState || null,
+      activePunchUpdatedAt: Date.now()
+    }, { merge: true });
+  } catch (err) {
+    console.error("Erreur écriture pointage actif Firestore :", err);
+  }
+}
+window.saveActivePunchToCloud = saveActivePunchToCloud;
+
+function stopRealtimeSync() {
+  if (typeof userDocUnsubscribe === 'function') {
+    userDocUnsubscribe();
+    userDocUnsubscribe = null;
+  }
+  if (typeof shiftsUnsubscribe === 'function') {
+    shiftsUnsubscribe();
+    shiftsUnsubscribe = null;
+  }
+}
+
+function startRealtimeSync(user) {
+  stopRealtimeSync();
+  if (!user || !db) return;
+
+  // 1. Écoute temps réel du pointage en cours et de la configuration
+  userDocUnsubscribe = db.collection('users').doc(user.uid).onSnapshot((doc) => {
+    const data = doc.exists ? (doc.data() || {}) : {};
+
+    if (Object.prototype.hasOwnProperty.call(data, 'activePunch')) {
+      const cloudPunch = data.activePunch || null;
+      const localPunch = typeof getPunch === 'function' ? getPunch() : null;
+
+      if (JSON.stringify(cloudPunch) !== JSON.stringify(localPunch)) {
+        if (typeof setPunch === 'function') {
+          setPunch(cloudPunch, true);
+        }
+        if (typeof refreshPunchUI === 'function') refreshPunchUI();
+      }
+    } else {
+      // Premier passage : pousse un quart déjà démarré localement vers le Cloud
+      const localPunch = typeof getPunch === 'function' ? getPunch() : null;
+      if (localPunch && localPunch.status !== 'stopped') {
+        saveActivePunchToCloud(localPunch);
+      }
+    }
+
+    // Met aussi à jour la config en direct si modifiée sur un autre appareil
+    if (data.config) {
+      const mergedCfg = { ...DEFAULT_CONFIG, ...data.config };
+      if (JSON.stringify(mergedCfg) !== JSON.stringify(window.config)) {
+        window.config = mergedCfg;
+        localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(window.config));
+        if (typeof applyTheme === 'function') applyTheme(window.config.theme);
+        if (typeof populateConfigUI === 'function') populateConfigUI();
+        if (typeof updateVisibility === 'function') updateVisibility();
+        if (typeof resetManualToDefaults === 'function') resetManualToDefaults();
+        if (typeof render === 'function') render();
+        if (typeof refreshPunchUI === 'function') refreshPunchUI();
+      }
+    }
+  }, (err) => {
+    console.error("Erreur écoute temps réel profil :", err);
+  });
+
+  // 2. Écoute temps réel des quarts enregistrés (banque et résultats à jour au Punch OUT)
+  shiftsUnsubscribe = db.collection('users').doc(user.uid).collection('shifts').onSnapshot((snapshot) => {
+    const cloudLogs = [];
+    snapshot.forEach((doc) => {
+      const data = doc.data();
+      if (data && data.id) {
+        cloudLogs.push(data);
+      }
+    });
+    cloudLogs.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+    localStorage.setItem(LOGS_STORAGE_KEY, JSON.stringify(cloudLogs));
+
+    if (typeof render === 'function') render();
+    if (typeof updatePunchWidgets === 'function') updatePunchWidgets();
+  }, (err) => {
+    console.error("Erreur écoute temps réel shifts :", err);
+  });
+}
 
 function bindAuthButtons() {
   const btnLogin = document.getElementById('btnGoogleLogin');
